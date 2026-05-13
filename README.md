@@ -44,7 +44,7 @@ python cli.py https://github.com/user/repo
 python cli.py /path/to/codebase --json
 
 # Verbose mode (show file classification)
-python cli.py /path/to/codebase --verbose
+clearpython cli.py /path/to/codebase --verbose
 
 # Save JSON report to file
 python cli.py /path/to/codebase --json --output report.json
