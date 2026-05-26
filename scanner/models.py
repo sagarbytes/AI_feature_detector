@@ -92,3 +92,9 @@ class ScanReport(BaseModel):
     classified_files: list[ClassifiedFile] = Field(default_factory=list)
     scan_duration_ms: float = Field(0.0)
     root_dir: str = Field("", description="Absolute path to codebase root")
+    # A human‑readable summary of the whole scan, including overall verdict and feature details.
+    summary: str = Field("", description="Comprehensive textual summary of the scan results")
+    # LLM fallback cross-validation metadata
+    llm_fallback_triggered: bool = Field(False, description="Whether the LLM fallback scan was triggered (no regex hits)")
+    llm_fallback_files_scanned: int = Field(0, description="Number of source files the LLM fallback scanned")
+    llm_fallback_ollama_reachable: bool = Field(False, description="Whether the Ollama server was reachable during fallback")

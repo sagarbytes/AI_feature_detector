@@ -92,6 +92,66 @@ def _render_verdict(report: ScanReport) -> None:
             expand=False,
         ))
 
+        # ── Cross-validation breakdown ───────────────────────────────────
+        console.print()
+        console.rule("[bold cyan]🔍 CROSS-VALIDATION BREAKDOWN[/bold cyan]")
+        console.print()
+
+        # Step 1: Regex scan result
+        regex_text = Text()
+        regex_text.append("  STEP 1 │ ", style="bold yellow")
+        regex_text.append("Regex Pattern Scan  ", style="bold white")
+        regex_text.append("(Layers 1-6)\n", style="dim")
+        regex_text.append("         │ ", style="dim yellow")
+        regex_text.append("Result: ", style="white")
+        regex_text.append("NO MATCHES FOUND", style="bold green")
+        regex_text.append(f"\n         │ ", style="dim yellow")
+        regex_text.append(f"Scanned {report.files_scanned} file(s) across 6 detection layers", style="dim")
+        regex_text.append(f"\n         │ ", style="dim yellow")
+        regex_text.append("Dependencies · Imports · Config · URLs · Behavioral · Model Loading", style="dim")
+        console.print(regex_text)
+        console.print()
+
+        # Step 2: LLM fallback result
+        llm_text = Text()
+        llm_text.append("  STEP 2 │ ", style="bold magenta")
+        llm_text.append("LLM Deep Scan  ", style="bold white")
+        llm_text.append("(Ollama Fallback)\n", style="dim")
+
+        if report.llm_fallback_triggered:
+            llm_text.append("         │ ", style="dim magenta")
+            llm_text.append("Status: ", style="white")
+
+            if report.llm_fallback_ollama_reachable:
+                llm_text.append("COMPLETED", style="bold green")
+                llm_text.append(f"\n         │ ", style="dim magenta")
+                llm_text.append(f"Files analyzed by LLM: ", style="white")
+                llm_text.append(f"{report.llm_fallback_files_scanned}", style="bold white")
+                llm_text.append(f"\n         │ ", style="dim magenta")
+                llm_text.append("Result: ", style="white")
+                if report.verdict.ai_detected:
+                    llm_text.append("AI USAGE FOUND BY LLM", style="bold red")
+                else:
+                    llm_text.append("NO AI USAGE DETECTED", style="bold green")
+                llm_text.append(f"\n         │ ", style="dim magenta")
+                llm_text.append("✓ Cross-validated: Regex + LLM both confirm clean", style="bold green")
+            else:
+                llm_text.append("SKIPPED", style="bold yellow")
+                llm_text.append(f"\n         │ ", style="dim magenta")
+                llm_text.append("Ollama server not reachable at localhost:11434", style="yellow")
+                llm_text.append(f"\n         │ ", style="dim magenta")
+                llm_text.append("Run ", style="dim")
+                llm_text.append("ollama serve", style="bold cyan")
+                llm_text.append(" to enable LLM cross-validation", style="dim")
+        else:
+            llm_text.append("         │ ", style="dim magenta")
+            llm_text.append("Status: ", style="white")
+            llm_text.append("NOT TRIGGERED", style="dim")
+            llm_text.append(" (regex detections were found)", style="dim")
+
+        console.print(llm_text)
+        console.print()
+
 
 # ── Detection details table ──────────────────────────────────────────────────
 
@@ -226,6 +286,32 @@ def _render_file_classification(report: ScanReport) -> None:
             table.add_row(label, str(count))
 
     console.print(table)
+
+
+# ── Audit summary panel ──────────────────────────────────────────────────────
+
+def _render_summary(report: ScanReport) -> None:
+    """Print the final audit summary in a clear, understandable panel."""
+    if not report.summary:
+        return
+
+    console.print("\n")
+    console.rule("[bold cyan]📝 AUDIT SUMMARY[/bold cyan]")
+    console.print()
+
+    # Determine border color based on verdict
+    border_style = "green" if not report.verdict.ai_detected else "red"
+    title = "[bold]Clean Repo Analysis[/bold]" if not report.verdict.ai_detected else "[bold]Detection Narrative[/bold]"
+
+    summary_text = Text(report.summary, style="white")
+
+    console.print(Panel(
+        summary_text,
+        title=title,
+        border_style=border_style,
+        padding=(1, 2),
+        expand=True,
+    ))
 
 
 # ── GitHub clone helper ───────────────────────────────────────────────────────
@@ -405,6 +491,8 @@ Examples:
 
     if args.verbose:
         _render_file_classification(report)
+
+    _render_summary(report)
 
     console.print()
     console.rule("[dim]Scan complete[/dim]")

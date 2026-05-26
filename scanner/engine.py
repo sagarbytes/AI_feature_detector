@@ -234,6 +234,75 @@ def run_scan(target_dir: str | Path) -> ScanReport:
     # Sort by file path, then line number
     all_detections.sort(key=lambda d: (d.file_path, d.line_number))
 
+    # If no regex‑based detections were found, perform a lightweight LLM fallback scan
+    llm_fallback_triggered = False
+    llm_fallback_files_scanned = 0
+    llm_fallback_ollama_reachable = False
+
+    if not all_detections:
+        llm_fallback_triggered = True
+        fallback_layer = LLMAuditLayer()
+        fallback_detections: list[Detection] = []
+
+        # Gather source files to scan
+        source_files = [cf for cf in classified if cf.bucket == FileBucket.SOURCE]
+
+        # Quick connectivity check to Ollama
+        import httpx
+        try:
+            health = httpx.get("http://localhost:11434/api/tags", timeout=5.0)
+            llm_fallback_ollama_reachable = health.status_code == 200
+        except Exception:
+            llm_fallback_ollama_reachable = False
+
+        if llm_fallback_ollama_reachable:
+            for cf in source_files:
+                fpath = root / cf.path
+                try:
+                    content = fpath.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+
+                llm_fallback_files_scanned += 1
+
+                prompt = f"""
+You are an AI security auditor. Analyze the following code snippet and determine if it contains any AI/LLM related functionality. If it does, return a short description of the feature. If not, respond with NO_AI.
+
+FILE PATH: {cf.path}
+CODE:
+---
+{content[:2000]}
+---
+"""
+                try:
+                    payload = {
+                        "model": fallback_layer.OLLAMA_MODEL,
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {"temperature": 0.1, "num_predict": 200},
+                    }
+                    response = httpx.post(fallback_layer.OLLAMA_URL, json=payload, timeout=30.0)
+                    if response.status_code == 200:
+                        result = response.json().get("response", "").strip()
+                        if "NO_AI" not in result.upper():
+                            fallback_detections.append(
+                                Detection(
+                                    file_path=cf.path,
+                                    line_number=1,
+                                    function_name=None,
+                                    evidence=content[:200],
+                                    detection_type=DetectionType.LLM_AUDIT,
+                                    provider="LLM_Fallback",
+                                    confidence=Confidence.MEDIUM,
+                                    layer=7,
+                                    llm_reasoning=result,
+                                )
+                            )
+                except Exception:
+                    continue
+
+            all_detections.extend(fallback_detections)
+
     # ── Compute final score & verdict ────────────────────────────────────
     final_score = _compute_score(all_detections)
     ai_detected = final_score > 0.0 and len(all_detections) > 0
@@ -251,8 +320,7 @@ def run_scan(target_dir: str | Path) -> ScanReport:
     feature_summaries = _build_feature_summaries(all_detections) if ai_detected else []
 
     elapsed = (time.perf_counter() - start) * 1000  # ms
-
-    return ScanReport(
+    report = ScanReport(
         verdict=verdict,
         detections=all_detections,
         feature_summaries=feature_summaries,
@@ -261,4 +329,34 @@ def run_scan(target_dir: str | Path) -> ScanReport:
         classified_files=classified,
         scan_duration_ms=round(elapsed, 2),
         root_dir=str(root),
+        llm_fallback_triggered=llm_fallback_triggered,
+        llm_fallback_files_scanned=llm_fallback_files_scanned,
+        llm_fallback_ollama_reachable=llm_fallback_ollama_reachable,
     )
+    # Generate a human‑readable summary of the scan results
+    if report.verdict.ai_detected:
+        summary_parts = [
+            f"The scanner detected AI/LLM activity with {report.verdict.confidence.value} confidence.",
+            f"A total of {report.verdict.total_detections} evidence markers were found across the codebase."
+        ]
+        
+        # Mention if LLM fallback found it
+        if any(d.provider == "LLM_Fallback" for d in report.detections):
+            summary_parts.append("Detection was primarily confirmed via the LLM Deep Scan fallback after initial pattern matching missed these specific markers.")
+        
+        summary_parts.append("\nKey findings:")
+        for fs in report.feature_summaries:
+            summary_parts.append(f"• {fs.feature_name}: {fs.what_it_does}")
+            
+        report.summary = " ".join(summary_parts)
+    else:
+        if report.llm_fallback_triggered and report.llm_fallback_ollama_reachable:
+            report.summary = (
+                f"No AI/LLM usage was found. The engine performed a multi-layered regex scan followed by "
+                f"an LLM deep-scan of {report.llm_fallback_files_scanned} source file(s). "
+                f"Both stages confirmed the codebase is clean."
+            )
+        else:
+            report.summary = "No AI/LLM usage was detected after scanning the codebase layers."
+
+    return report

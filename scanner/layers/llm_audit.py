@@ -27,6 +27,8 @@ class LLMAuditLayer:
 
     layer_number = 7
     layer_name = "llm_audit"
+    OLLAMA_URL = OLLAMA_URL
+    OLLAMA_MODEL = OLLAMA_MODEL
 
     def audit_detections(self, detections: list[Detection]) -> list[Detection]:
         """
